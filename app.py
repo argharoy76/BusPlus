@@ -12,6 +12,7 @@ Run on the server:      gunicorn -c gunicorn.conf.py wsgi:app   (see DEPLOYMENT.
 """
 
 import os
+import sys
 from pathlib import Path
 
 try:
@@ -24,7 +25,7 @@ try:
     from controllers import ALL_BLUEPRINTS
     from extensions import csrf, db, limiter, talisman
     from models.rider_types import RIDER_TYPES
-    from services import devices, schedule_service, store, tracking
+    from services import devices, schedule_service, store, trackers, tracking
     from services.words import fill, page_words, say, words
 except ModuleNotFoundError as missing:
     # A library from requirements.txt isn't installed yet: say how to fix it instead of a long error.
@@ -87,6 +88,7 @@ def create_app(config_class: type[Config] = Config) -> Flask:
         schedule_service.seed_timetables()
 
     tracking.start_auto_offline()          # buses whose GPS stopped long ago go offline by themselves
+    _start_tracker_port(app)
 
     for blueprint in ALL_BLUEPRINTS:
         app.register_blueprint(blueprint)
@@ -122,6 +124,18 @@ def create_app(config_class: type[Config] = Config) -> Flask:
         }
 
     return app
+
+
+def _start_tracker_port(app: Flask) -> None:
+    """Open the tracker port for SIM-card GPS trackers (config TRACKER_PORT, 0 = off)."""
+    port = app.config.get("TRACKER_PORT") or 0
+    if not port:
+        return
+    # `python app.py` with auto reload runs twice: a watcher and the real server. Only the server listens.
+    if app.config.get("AUTO_RELOAD") and sys.argv[0].endswith("app.py") and not os.environ.get("WERKZEUG_RUN_MAIN"):
+        return
+    if not trackers.start(app.config.get("TRACKER_HOST", "0.0.0.0"), port):
+        app.logger.warning("Tracker port %s could not be opened (already in use?)", port)
 
 
 def _tab_title(page: str | None = None) -> str:

@@ -198,6 +198,19 @@ PART 1. FEATURES
                deleteDevice(), showDeviceSettings(), copyText(), agoText()
    Settings  : content/rules.py (DEVICE_OFFLINE_SECONDS, DEVICE_PAIR_LIMIT), content/words/backend.py
 
+9b. SIM GPS TRACKERS (GT06 / H02 over mobile data)
+   Trackers with a SIM card (e.g. the Little Spark IoT box) open a TCP connection to TRACKER_PORT (5023)
+   and keep it open. services/tracker_server.py runs that port inside the BusPlus process (one thread /
+   greenlet per tracker), detects the protocol (services/gsm_protocols.py: GT06 binary with CRC-ITU, H02
+   text), answers logins / heartbeats / alarms, and feeds positions into the same live tracking as the
+   ESP32 boxes (services/device_positions.py: apply_position()). Unknown IMEIs appear under
+   Automatically (kind "gsm"); approving makes a device with kind "gsm" and that IMEI. Unknown protocols
+   are kept (first bytes) and listed. Health: battery %, GSM 0-4, ignition, bus power, relay, alarms
+   (deque of 20). Controls (POST /api/admin/devices/<id>/command): locate, interval, reboot, cut,
+   restore, custom; texts in content/rules.py TRACKER_COMMANDS; cut needs confirm "CUT" and speed <=
+   ENGINE_CUT_MAX_SPEED_KMH. Limits: 60 s to log in, 300 connections, 600 s idle timeout.
+   Tests: tests/test_trackers.py. Simulator: tools/simulate_gt06_tracker.py. Guide: TRACKERS.md.
+
 10. BACKEND (ADMIN PANEL, /backend)
    Tabs: Live map, GPS devices, Routes, Buses, Schedules, Users.
    a) GPS devices: see feature 9. Live map: see feature 3c.

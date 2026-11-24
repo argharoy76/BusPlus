@@ -17,6 +17,24 @@ DEVICE_PAIR_LIMIT = "30 per minute"
 # The NEO-6M reports its precision as HDOP. Accuracy in metres is about HDOP x this.
 GPS_HDOP_TO_METERS = 5.0
 
+# ---- SIM-card GPS trackers (GT06 / H02, services/tracker_server.py) -------------
+# A tracker connection that sends nothing for this long (seconds) is closed (the tracker reconnects).
+TRACKER_IDLE_TIMEOUT_S = 600
+# "Report every N seconds" in the backend accepts this range. 10 s moves the bus smoothly on the maps.
+TRACKER_INTERVAL_MIN_S = 5
+TRACKER_INTERVAL_MAX_S = 3600
+# "Cut engine" is refused while the bus moves faster than this (km/h): cutting a moving bus is dangerous.
+ENGINE_CUT_MAX_SPEED_KMH = 5
+# The text commands sent to a GT06 tracker for each backend button. Clone boards differ: if one
+# doesn't work, check the tracker's manual and change it here ({seconds} is filled in).
+TRACKER_COMMANDS = {
+    "locate": "WHERE#",
+    "interval": "TIMER,{seconds},{seconds}#",
+    "reboot": "RESET#",
+    "cut": "RELAY,1#",
+    "restore": "RELAY,0#",
+}
+
 # ---- Speed shown on the maps (services/speedometer.py) ------------------------
 # A parked bus's GPS still wobbles a few metres. The bus counts as STOPPED (speed 0,
 # marker stays still) while it moves less than this many metres (or its GPS accuracy, if larger)

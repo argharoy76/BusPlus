@@ -16,15 +16,17 @@ import os
 import socket
 import time
 
-from flask import Blueprint, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, redirect, render_template, request, url_for
 
 from config import Config
 from content import rules
 from content.words.bus_schedule import DAY_NAMES
 from controllers.auth_controller import admin_signed_in
 from controllers.helpers import fail, json_body, ok
+from models.device import DEVICE_KINDS, ESP32, GSM
 from models.rider_types import DEFAULT_RIDER_KEY
-from services import devices, schedule_service, store, tracking
+from services import devices, schedule_service, store, trackers, tracking
+from services.device_service import IMEI_RE
 from services.road_router import RoadRouterError, road_path
 from services.tracking_service import BUS_COLOR_PALETTE
 from services.words import say
@@ -82,6 +84,7 @@ def portal():
         max_bus_seats=rules.MAX_BUS_SEATS,
         map_center=Config.UNIVERSITY_LOCATION,
         device_send_every_s=rules.DEVICE_SEND_EVERY_SECONDS,
+        tracker=_tracker_settings(),
         default_rider_type=DEFAULT_RIDER_KEY,
         server_now=time.time(),
     )
@@ -110,6 +113,13 @@ def _clean_device_form(data: dict, creating: bool, device_id: str | None = None)
                                bus=bus.bus_number, device=other.name)
         clean["bus_id"] = bus_id
     return clean, None
+
+
+def _tracker_settings() -> dict:
+    """Where SIM trackers must send their data (for the SMS set-up commands shown in the backend)."""
+    return {"host": request.host.split(":")[0], "port": current_app.config.get("TRACKER_PORT") or 0,
+            "listening": trackers.port != 0,
+            "interval_min": rules.TRACKER_INTERVAL_MIN_S, "interval_max": rules.TRACKER_INTERVAL_MAX_S}
 
 
 def _device_settings(key: str) -> dict:
@@ -159,18 +169,81 @@ def _default_name(bus_id: str | None) -> str:
 def list_devices():
     """Every device with its latest report, and the boxes asking to join (the GPS devices tab refreshes with this)."""
     return ok(devices=[d.to_dict() for d in devices.all_devices()], waiting=devices.waiting_boxes(),
-              next_free_bus=_first_bus_without_device(), now=time.time())
+              next_free_bus=_first_bus_without_device(), unknown_trackers=trackers.unknown_connections(),
+              now=time.time())
 
 
 @admin_bp.post("/api/admin/devices")
 def create_device():
-    """Add a device by hand. Body: {name, bus_id?}. Answers with its secret key - shown this one time only."""
-    clean, error = _clean_device_form(json_body(), creating=True)
+    """
+    Add a device by hand. Body: {name, bus_id?, kind?, imei?}.
+    ESP32 box: answers with its secret key - shown this one time only.
+    SIM tracker (kind "gsm"): needs its 15-digit IMEI; answers with where it must send its data.
+    """
+    data = json_body()
+    clean, error = _clean_device_form(data, creating=True)
     if error:
         return fail(error)
+    kind = str(data.get("kind") or ESP32)
+    if kind not in DEVICE_KINDS:
+        return fail(say("Choose the device type."))
+    if kind == GSM:
+        imei = "".join(str(data.get("imei") or "").split())
+        if not IMEI_RE.match(imei):
+            return fail(say("The IMEI must be the 15 digits on the tracker's sticker."))
+        other = devices.by_imei(imei)
+        if other is not None:
+            return fail(say("A device with this IMEI already exists: {name}.", name=other.name))
+        device, _ = devices.create(clean["name"], clean["bus_id"], kind=GSM, imei=imei)
+        return ok(message=say("Device '{name}' added.", name=device.name), device=device.to_dict(),
+                  tracker=_tracker_settings())
     device, key = devices.create(clean["name"], clean["bus_id"])
     return ok(message=say("Device '{name}' added.", name=device.name), device=device.to_dict(),
               settings=_device_settings(key))
+
+
+@admin_bp.post("/api/admin/devices/<device_id>/command")
+def tracker_command(device_id: str):
+    """
+    Control a SIM tracker over its open connection.
+    Body: {"action": "locate" | "interval" | "reboot" | "cut" | "restore" | "custom", "value"?, "confirm"?}
+      interval: value = seconds;  custom: value = the command text;  cut: confirm must be "CUT".
+    """
+    device = devices.get(device_id)
+    if device is None:
+        return fail(say("Device {id} not found.", id=device_id), 404)
+    if device.kind != GSM:
+        return fail(say("Only SIM trackers can be controlled from here."))
+    data = json_body()
+    action = str(data.get("action") or "")
+    value = str(data.get("value") or "").strip()
+    if action not in ("locate", "interval", "reboot", "cut", "restore", "custom"):
+        return fail(say("Unknown command."))
+    if action == "interval":
+        try:
+            seconds = int(value)
+        except ValueError:
+            seconds = 0
+        if not rules.TRACKER_INTERVAL_MIN_S <= seconds <= rules.TRACKER_INTERVAL_MAX_S:
+            return fail(say("Choose between {low} and {high} seconds.", low=rules.TRACKER_INTERVAL_MIN_S,
+                            high=rules.TRACKER_INTERVAL_MAX_S))
+        value = str(seconds)
+    if action == "custom" and not (0 < len(value) <= 100 and value.isprintable()):
+        return fail(say("Type the command (at most 100 characters)."))
+    if action == "cut":
+        if data.get("confirm") != "CUT":
+            return fail(say("Type CUT to confirm cutting the engine."))
+        bus = tracking.get_bus(device.bus_id)
+        if bus is not None and bus.is_active and bus.speed_kmh > rules.ENGINE_CUT_MAX_SPEED_KMH:
+            return fail(say("{bus} is moving ({speed} km/h). The engine can only be cut when it is stopped.",
+                            bus=bus.bus_number, speed=round(bus.speed_kmh)))
+    if not trackers.is_connected(device.imei):
+        return fail(say("{name} is not connected right now. Commands work while it is online.", name=device.name),
+                    409)
+    sent, text = trackers.send_command(device, action, value)
+    if not sent:
+        return fail(say("This tracker can't do that, or the command could not be sent."))
+    return ok(message=say("Sent to {name}: {command}", name=device.name, command=text), device=device.to_dict())
 
 
 @admin_bp.post("/api/admin/devices/quick")
@@ -214,6 +287,9 @@ def approve_box(chip_id: str):
     device = devices.approve_box(chip_id, clean["name"], clean["bus_id"])
     if device is None:
         return fail(say("That box is no longer waiting. It may have stopped asking."), 404)
+    if device.kind == GSM:
+        return ok(message=say("{name} approved. Its positions now show on the maps.", name=device.name),
+                  device=device.to_dict())
     return ok(message=say("{name} approved. The box gets its key in a few seconds.", name=device.name),
               device=device.to_dict())
 

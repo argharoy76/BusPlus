@@ -113,5 +113,22 @@ WORDS = {
     # ---- Rider sign-in checks ----
     "Please enter your real name (letters only).": "Please enter your real name (letters only).",
     "{id_label} may only use letters, numbers and - _ / .": "{id_label} may only use letters, numbers and - _ / .",
+
+    # ---- SIM-card GPS trackers: adding by IMEI and controls ----
+    "A device with this IMEI already exists: {name}.": "A device with this IMEI already exists: {name}.",
+    "Choose between {low} and {high} seconds.": "Choose between {low} and {high} seconds.",
+    "Choose the device type.": "Choose the device type.",
+    "Only SIM trackers can be controlled from here.": "Only SIM trackers can be controlled from here.",
+    "Sent to {name}: {command}": "Sent to {name}: {command}",
+    "The IMEI must be the 15 digits on the tracker's sticker.": "The IMEI must be the 15 digits on the tracker's sticker.",
+    "This tracker can't do that, or the command could not be sent.": "This tracker can't do that, or the command could not be sent.",
+    "Type CUT to confirm cutting the engine.": "Type CUT to confirm cutting the engine.",
+    "Type the command (at most 100 characters).": "Type the command (at most 100 characters).",
+    "Unknown command.": "Unknown command.",
+    "{bus} is moving ({speed} km/h). The engine can only be cut when it is stopped.": "{bus} is moving ({speed} km/h). The engine can only be cut when it is stopped.",
+    "{name} is not connected right now. Commands work while it is online.": "{name} is not connected right now. Commands work while it is online.",
+
+    # ---- SIM-card GPS trackers (more) ----
+    "{name} approved. Its positions now show on the maps.": "{name} approved. Its positions now show on the maps.",
 }
 # fmt: on

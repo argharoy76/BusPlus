@@ -91,6 +91,12 @@ Your data is never touched by updates. `.env`, the database in `instance/` and `
 
 ---
 
+## SIM GPS trackers: open the tracker port (once)
+
+SIM-card GPS trackers connect straight to port **5023** (TCP), not through nginx. On a server set up before
+this was added, open it once in the Web console (as root): `ufw allow 5023/tcp`, and add the same rule in
+Hostinger's firewall if you use it (hPanel → VPS → Security → Firewall). Set-up of the trackers: **[TRACKERS.md](TRACKERS.md)**.
+
 ## Useful commands on the server
 
 | What | Command |

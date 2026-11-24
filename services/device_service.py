@@ -37,7 +37,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 
-from models.device import GpsDevice
+from models.device import ESP32, GSM, GpsDevice
 from models.records import GpsDeviceRecord
 from services import store
 from services.words import say
@@ -46,6 +46,7 @@ KEY_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"   # no 0/o, 1/l/i: easy to read 
 KEY_LENGTH = 24                                     # about 119 bits: impossible to guess
 
 CHIP_ID_RE = re.compile(r"^[0-9A-Fa-f]{6,16}$")    # the ESP32's chip ID (from its factory MAC address)
+IMEI_RE = re.compile(r"^\d{15}$")                  # a SIM tracker's IMEI (on its sticker)
 TOKEN_RE = re.compile(r"^[A-Za-z0-9]{16,64}$")     # the box's own random pairing secret
 PAIR_FORGET_S = 10 * 60      # a waiting box that stops asking is forgotten after this long
 PAIR_KEY_KEEP_S = 30 * 60    # an approved key waits this long for its box to pick it up
@@ -69,10 +70,13 @@ class JoinRequest:
     key: str | None = None            # the new key, kept only until the box has picked it up
     device_id: str | None = None
     decided_at: float = 0.0
+    kind: str = ESP32                 # ESP32 box (chip ID + token) or GSM tracker (chip_id holds its IMEI)
+    protocol: str = ""                # GSM trackers: GT06, H02 ...
 
     def to_dict(self, known_device: "GpsDevice | None") -> dict:
         """JSON for the backend's "Boxes asking to join" list (never contains the token or a key)."""
-        return {"chip_id": self.chip_id, "code": self.code, "firmware": self.firmware, "ip": self.ip,
+        return {"chip_id": self.chip_id, "kind": self.kind, "protocol": self.protocol,
+                "code": self.code, "firmware": self.firmware, "ip": self.ip,
                 "first_seen": round(self.first_seen, 1), "last_seen": round(self.last_seen, 1),
                 "asks": self.asks,
                 "known_device_id": known_device.device_id if known_device else None,
@@ -131,6 +135,13 @@ class DeviceService:
         with self._lock:
             return next((d for d in self._devices.values() if d.bus_id == bus_id), None)
 
+    def by_imei(self, imei: str | None) -> GpsDevice | None:
+        """The SIM tracker with this IMEI, or None."""
+        if not imei:
+            return None
+        with self._lock:
+            return next((d for d in self._devices.values() if d.imei and d.imei == imei), None)
+
     def by_chip(self, chip_id: str | None) -> GpsDevice | None:
         """The device that joined with this ESP32 chip ID, or None."""
         if not chip_id:
@@ -148,16 +159,20 @@ class DeviceService:
     # =====================================================================
     # Admin setup
     # =====================================================================
-    def create(self, name: str, bus_id: str | None, chip_id: str = "") -> tuple[GpsDevice, str]:
-        """Add a device. Returns (device, its new secret key). The form is checked by the admin controller."""
+    def create(self, name: str, bus_id: str | None, chip_id: str = "", kind: str = ESP32,
+               imei: str | None = None) -> tuple[GpsDevice, str]:
+        """
+        Add a device. Returns (device, its new secret key). The form is checked by the admin controller.
+        A GSM tracker is known by its IMEI; its key is never used (it doesn't speak HTTP).
+        """
         with self._lock:
             n = 1
             while f"GPS-{n:02d}" in self._devices:          # never reuse an ID that is in use
                 n += 1
             key = _new_key()
             device = GpsDevice(device_id=f"GPS-{n:02d}", name=name, key_hash=hash_key(key),
-                               key_hint=key[-4:], bus_id=bus_id, created_at=store.utc_now_iso(),
-                               chip_id=chip_id.upper())
+                               key_hint=key[-4:] if kind == ESP32 else "", bus_id=bus_id,
+                               created_at=store.utc_now_iso(), chip_id=chip_id.upper(), kind=kind, imei=imei)
             self._devices[device.device_id] = device
             self._by_hash[device.key_hash] = device.device_id
             store.save(device.to_record())
@@ -266,6 +281,11 @@ class DeviceService:
             join = self._joins.get(chip_id)
             if join is None or join.status != "waiting":
                 return None
+            if join.kind == GSM:                         # a SIM tracker: known by its IMEI from now on
+                device, _ = self.create(name, bus_id, kind=GSM, imei=join.chip_id)
+                device.protocol = join.protocol
+                del self._joins[chip_id]
+                return device
             device = self.by_chip(chip_id)
             if device is not None:
                 key = self.new_key(device.device_id)
@@ -274,6 +294,27 @@ class DeviceService:
                 device, key = self.create(name, bus_id, chip_id=chip_id)
             join.status, join.key, join.device_id, join.decided_at = "approved", key, device.device_id, time.time()
             return device
+
+    def tracker_asks_to_join(self, imei: str, protocol: str, ip: str = "") -> None:
+        """A SIM tracker that BusPlus doesn't know logged in: list it under "Boxes asking to join"."""
+        if not IMEI_RE.match(imei or ""):
+            return
+        now = time.time()
+        with self._lock:
+            self._forget_old_joins(now)
+            join = self._joins.get(imei)
+            if join is None:
+                if sum(j.status == "waiting" for j in self._joins.values()) >= PAIR_MAX_WAITING:
+                    return
+                join = JoinRequest(chip_id=imei, token_hash="", code="", first_seen=now, kind=GSM)
+                self._joins[imei] = join
+            join.last_seen, join.asks, join.ip, join.protocol = now, join.asks + 1, ip, protocol
+
+    def tracker_rejected(self, imei: str) -> bool:
+        """True while the admin's "Reject" for this SIM tracker lasts (its connection is then closed)."""
+        with self._lock:
+            join = self._joins.get(imei or "")
+            return join is not None and join.status == "rejected"
 
     def reject_box(self, chip_id: str) -> bool:
         """Say no to a waiting box: it is ignored for an hour. False if no such box is waiting."""

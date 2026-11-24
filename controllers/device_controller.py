@@ -23,7 +23,8 @@ from flask_limiter.util import get_remote_address
 
 from content import rules
 from extensions import csrf, limiter
-from services import devices, tracking
+from services import devices
+from services.device_positions import NO_BUS, OFF_MAP, apply_position, usable_fix_time
 from services.device_service import PAIR_ASK_EVERY_S, ReportError, parse_report
 from services.words import say
 
@@ -72,33 +73,19 @@ def receive_report():
     except ReportError as err:
         return _answer(400, error=str(err))
 
-    now = time.time()
-    fix_time = report["fix_time"]
-    if fix_time is None or abs(now - fix_time) > 300:            # no GPS time, or the device's clock is off
-        fix_time = now - report["age_s"] if report["age_s"] is not None else None
-    too_old = fix_time is not None and now - fix_time > rules.DEVICE_MAX_FIX_AGE_SECONDS
+    fix_time = usable_fix_time(report["fix_time"], report["age_s"])
+    too_old = fix_time is not None and time.time() - fix_time > rules.DEVICE_MAX_FIX_AGE_SECONDS
     has_fix = report["has_fix"] and not too_old
     device.note_report(report, has_fix, ip=request.remote_addr or "")
 
-    bus = tracking.get_bus(device.bus_id)
-    if bus is None:
+    hdop = report["hdop"]
+    result = apply_position(device, has_fix, report["latitude"], report["longitude"],
+                            speed_kmh=report["speed_kmh"], heading_deg=report["heading_deg"],
+                            accuracy_m=hdop * rules.GPS_HDOP_TO_METERS if hdop is not None else None,
+                            fix_time=fix_time)
+    if result == NO_BUS:
         return _answer(409, error=say("This device is not fitted to a bus. Choose its bus in the backend."))
-    if not device.show_on_map:                    # the admin took this bus off the map: note the report only
-        if bus.is_active and not bus.is_simulating:
-            tracking.stop_trip(bus.bus_id)
-        return _answer(bus_id=bus.bus_id, send_every_s=rules.DEVICE_SEND_EVERY_SECONDS, on_map=False)
-    if has_fix:
-        if bus.is_simulating:                     # real GPS wins over an admin test drive
-            tracking.stop_trip(bus.bus_id)
-        if not bus.is_active:
-            tracking.start_trip(bus.bus_id)
-        hdop = report["hdop"]
-        tracking.update_location(
-            bus.bus_id, report["latitude"], report["longitude"],
-            speed_kmh=report["speed_kmh"], heading_deg=report["heading_deg"],
-            accuracy_m=hdop * rules.GPS_HDOP_TO_METERS if hdop is not None else None,
-            fix_time=fix_time)
-    return _answer(bus_id=bus.bus_id, send_every_s=rules.DEVICE_SEND_EVERY_SECONDS, on_map=True)
+    return _answer(bus_id=device.bus_id, send_every_s=rules.DEVICE_SEND_EVERY_SECONDS, on_map=result != OFF_MAP)
 
 
 @device_bp.post("/api/device/pair")

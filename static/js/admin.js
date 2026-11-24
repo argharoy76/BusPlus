@@ -75,6 +75,7 @@ async function api(method, url, body) {
 // connected devices. Everything is refreshed from /api/admin/devices every few seconds.
 let gpsDevices = ADMIN_DATA.devices || [];
 let waitingBoxes = [];
+let unknownTrackers = [];
 let nextFreeBus = null;
 let serverOffset = (ADMIN_DATA.server_now || Date.now() / 1000) - Date.now() / 1000;   // server clock - this clock
 const DEVICE_REFRESH_MS = 5000;
@@ -131,13 +132,18 @@ function renderDevices() {
     } else {
         rows.innerHTML = gpsDevices.map(d => {
             const bus = busById[d.bus_id];
+            const sim = d.kind === "gsm";
             const gps = d.satellites == null ? "—"
                 : AT("{count} satellites", { count: d.satellites }) + (d.hdop != null ? " · " + AT("HDOP {hdop}", { hdop: d.hdop }) : "");
-            const power = [d.rssi_dbm != null ? `${d.rssi_dbm} dBm` : "", d.battery_v != null ? `${d.battery_v} V` : ""].filter(Boolean).join(" · ") || "—";
-            const details = [d.device_id, AT("key …{hint}", { hint: d.key_hint }),
-                d.chip_id ? AT("chip {chip}", { chip: d.chip_id }) : "",
-                d.firmware ? AT("firmware {version}", { version: d.firmware }) : ""].filter(Boolean).join(" · ");
+            const power = (sim ? simHealth(d)
+                : [d.rssi_dbm != null ? `${d.rssi_dbm} dBm` : "", d.battery_v != null ? `${d.battery_v} V` : ""].filter(Boolean).join(" · ")) || "—";
+            const details = (sim
+                ? [d.device_id, AT("SIM tracker"), AT("IMEI {imei}", { imei: d.imei }), d.protocol]
+                : [d.device_id, AT("key …{hint}", { hint: d.key_hint }),
+                   d.chip_id ? AT("chip {chip}", { chip: d.chip_id }) : "",
+                   d.firmware ? AT("firmware {version}", { version: d.firmware }) : ""]).filter(Boolean).join(" · ");
             const canView = d.show_on_map && bus && d.status === "online";
+            const alarm = recentAlarm(d);
             return `<tr class="${d.show_on_map ? "" : "row-muted"}">
                 <td class="col-device">
                     <div class="cell-title">${esc(d.name)}</div>
@@ -147,6 +153,7 @@ function renderDevices() {
                           : `<span class="muted">${esc(AT("Not fitted to a bus"))}</span>`}</td>
                 <td>
                     <span class="status-pill status-${esc(d.status)}">${esc(deviceStatusText(d.status))}</span>
+                    ${alarm ? `<span class="status-pill status-alarm">${esc(alarmText(alarm.alarm))}</span>` : ""}
                     <div class="cell-sub">${esc(AT("Last report {ago}", { ago: agoText(d.last_seen_ts) }))}</div>
                 </td>
                 <td class="nowrap">
@@ -162,8 +169,9 @@ function renderDevices() {
                 <td class="col-actions">
                     <div class="row-actions">
                         ${canView ? `<button class="btn btn-secondary btn-sm" data-device-action="view" data-device-id="${esc(d.device_id)}">${esc(AT("View live"))}</button>` : ""}
+                        ${sim ? `<button class="btn btn-secondary btn-sm" data-device-action="control" data-device-id="${esc(d.device_id)}">${esc(AT("Control"))}</button>` : ""}
                         <button class="btn btn-secondary btn-sm" data-device-action="edit" data-device-id="${esc(d.device_id)}">${esc(AT("Edit"))}</button>
-                        <button class="btn btn-secondary btn-sm" data-device-action="key" data-device-id="${esc(d.device_id)}" title="${esc(AT("Make a new key (the old one stops working)"))}">${esc(AT("New key"))}</button>
+                        ${sim ? "" : `<button class="btn btn-secondary btn-sm" data-device-action="key" data-device-id="${esc(d.device_id)}" title="${esc(AT("Make a new key (the old one stops working)"))}">${esc(AT("New key"))}</button>`}
                         <button class="btn btn-secondary btn-sm btn-danger-text" data-device-action="delete" data-device-id="${esc(d.device_id)}">${esc(AT("Delete"))}</button>
                     </div>
                 </td>
@@ -171,7 +179,149 @@ function renderDevices() {
         }).join("");
     }
     renderWaitingBoxes();
+    renderUnknownTrackers();
+    noticeNewAlarms();
+    if (document.getElementById("modal-tracker").classList.contains("active")) renderTrackerModal();
 }
+
+// ---------- SIM GPS trackers (GT06 / H02 over mobile data) ----------
+const TRACKER = ADMIN_DATA.tracker || {};
+const ALARM_RECENT_S = 600;                 // an alarm shows in the Status column for 10 minutes
+let controlledDeviceId = null;
+let lastAlarmSeen = Date.now() / 1000;      // alarms newer than this pop up a message
+
+/** What an alarm from a tracker is called in the backend. */
+function alarmText(name) {
+    const names = {
+        sos: AT("SOS / box opened"), power_cut: AT("Power cut"), vibration: AT("Vibration"),
+        fence_in: AT("Entered area"), fence_out: AT("Left area"), overspeed: AT("Over speed"),
+        moved: AT("Moved"), low_battery: AT("Low battery"), tamper: AT("Box opened"), door: AT("Door"),
+        acc_on: AT("Ignition on"), acc_off: AT("Ignition off")
+    };
+    return names[name] || AT("Alarm {code}", { code: String(name).replace("alarm_", "") });
+}
+
+/** "Battery 83% · Signal 3/4 · Ignition on" for a SIM tracker. */
+function simHealth(d) {
+    return [
+        d.battery_pct != null ? AT("Battery {pct}%", { pct: d.battery_pct }) : "",
+        d.gsm_signal != null ? AT("Signal {level}/4", { level: d.gsm_signal }) : "",
+        d.acc != null ? (d.acc ? AT("Ignition on") : AT("Ignition off")) : "",
+        d.charging === false ? AT("No bus power") : ""
+    ].filter(Boolean).join(" · ");
+}
+
+/** The newest alarm of the last 10 minutes, if any (ignition on/off are not alarms here). */
+function recentAlarm(d) {
+    const now = Date.now() / 1000 + serverOffset;
+    return (d.alarms || []).find(a => !a.alarm.startsWith("acc_") && now - a.ts < ALARM_RECENT_S) || null;
+}
+
+/** A message at the bottom of the screen for every alarm that arrived since the last refresh. */
+function noticeNewAlarms() {
+    let newest = lastAlarmSeen;
+    for (const d of gpsDevices) {
+        for (const a of d.alarms || []) {
+            if (a.ts - serverOffset > lastAlarmSeen && !a.alarm.startsWith("acc_")) {
+                toast(AT("{alarm}: {name}", { alarm: alarmText(a.alarm), name: d.name }), true);
+            }
+            newest = Math.max(newest, a.ts - serverOffset);
+        }
+    }
+    lastAlarmSeen = newest;
+}
+
+/** Connections in a tracker language BusPlus doesn't know yet (shown under Automatically). */
+function renderUnknownTrackers() {
+    const block = document.getElementById("unknown-trackers-block");
+    if (!block) return;
+    block.hidden = !unknownTrackers.length;
+    document.getElementById("unknown-tracker-rows").innerHTML = unknownTrackers.map(u => `<tr>
+        <td class="nowrap">${esc(agoText(u.ts))}</td><td class="nowrap">${esc(u.ip)}</td><td class="mono">${esc(u.data)}</td></tr>`).join("");
+}
+
+/** Opens the control pop-up of a SIM tracker. */
+function openTrackerModal(device) {
+    controlledDeviceId = device.device_id;
+    document.getElementById("tracker-reply").textContent = "—";
+    renderTrackerModal();
+    openModal("modal-tracker");
+}
+
+/** Fills the control pop-up from the latest device list (it refreshes every few seconds). */
+function renderTrackerModal() {
+    const d = gpsDevices.find(x => x.device_id === controlledDeviceId);
+    if (!d) return;
+    document.getElementById("tracker-title").textContent = AT("Control · {name}", { name: d.name });
+    const state = [d.connected ? AT("Connected") : AT("Not connected"), d.protocol, AT("IMEI {imei}", { imei: d.imei }), simHealth(d)];
+    const box = document.getElementById("tracker-state");
+    box.textContent = state.filter(Boolean).join(" · ");
+    box.classList.toggle("is-online", !!d.connected);
+    const reply = d.last_reply ? `${d.last_reply}\n(${agoText(d.last_reply_ts)})` : (d.last_command ? AT("Waiting for an answer to {command}", { command: d.last_command }) : "—");
+    document.getElementById("tracker-reply").textContent = reply;
+    const alarms = (d.alarms || []).filter(a => !a.alarm.startsWith("acc_"));
+    document.getElementById("tracker-alarms").innerHTML = alarms.length
+        ? alarms.map(a => `<li><span>${esc(alarmText(a.alarm))}</span><span class="muted">${esc(agoText(a.ts))}</span></li>`).join("")
+        : `<li class="muted">${esc(AT("No alarms."))}</li>`;
+    document.querySelectorAll("#modal-tracker [data-tracker-action]").forEach(b => { b.disabled = !d.connected; });
+}
+
+document.getElementById("modal-tracker").addEventListener("click", async (e) => {
+    const button = e.target.closest("[data-tracker-action]");
+    if (!button) return;
+    const d = gpsDevices.find(x => x.device_id === controlledDeviceId);
+    if (!d) return;
+    const action = button.dataset.trackerAction;
+    const body = { action };
+    if (action === "interval") body.value = document.getElementById("tracker-interval").value;
+    if (action === "custom") body.value = document.getElementById("tracker-custom").value.trim();
+    if (action === "reboot" && !confirm(AT("Reboot {name}? It goes offline for about a minute.", { name: d.name }))) return;
+    if (action === "cut") {
+        const typed = prompt(AT("Cutting the engine stops {bus}. Only do this when the bus is parked. Type CUT to confirm.", { bus: busById[d.bus_id]?.bus_number || d.name }));
+        if (typed === null) return;
+        body.confirm = typed.trim().toUpperCase();
+    }
+    button.disabled = true;
+    const { ok, data } = await api("POST", `/api/admin/devices/${encodeURIComponent(d.device_id)}/command`, body);
+    button.disabled = false;
+    toast(data.message || (ok ? "" : AT("Something went wrong.")), !ok);
+    refreshDevices(true);
+});
+
+document.getElementById("tracker-setup-btn").addEventListener("click", () => {
+    const d = gpsDevices.find(x => x.device_id === controlledDeviceId);
+    if (d) showTrackerSetup(d);
+});
+
+/** The SMS commands that point a SIM tracker at this server. */
+function showTrackerSetup(device) {
+    document.getElementById("tracker-setup-title").textContent = AT("Tracker set-up · {name}", { name: device.name });
+    const apnSelect = document.getElementById("setup-apn");
+    const apnOther = document.getElementById("setup-apn-other");
+    const draw = () => {
+        apnOther.hidden = apnSelect.value !== "";
+        const apn = apnSelect.value || apnOther.value.trim() || "APN";
+        const steps = [
+            [`APN,${apn}#`, AT("Mobile data on the SIM card")],
+            [`SERVER,${/^\d+(\.\d+){3}$/.test(TRACKER.host) ? 0 : 1},${TRACKER.host},${TRACKER.port},0#`, AT("Send positions to BusPlus")],
+            ["TIMER,10,10#", AT("A position every 10 seconds")],
+            ["GPRSON,1#", AT("Turn mobile data on (some trackers only)")],
+            ["PARAM#", AT("Check: the reply shows the server and APN")]
+        ];
+        document.getElementById("setup-steps").innerHTML = steps.map(([sms, what]) =>
+            `<li><code>${esc(sms)}</code><button type="button" class="btn btn-secondary btn-sm" data-copy="${esc(sms)}">${esc(AT("Copy"))}</button><span class="muted">${esc(what)}</span></li>`).join("");
+    };
+    apnSelect.onchange = draw;
+    apnOther.oninput = draw;
+    draw();
+    openModal("modal-tracker-setup");
+}
+
+document.getElementById("setup-steps").addEventListener("click", async (e) => {
+    const button = e.target.closest("[data-copy]");
+    if (!button) return;
+    try { await navigator.clipboard.writeText(button.dataset.copy); toast(AT("Copied")); } catch (err) { toast(button.dataset.copy); }
+});
 
 /**
  * The boxes asking to join. Rows are kept (not redrawn) while they stay in the list,
@@ -199,7 +349,7 @@ function renderWaitingBoxes() {
                     <div class="cell-title mono">${esc(box.chip_id)}</div>
                     <div class="cell-sub waiting-sub"></div>
                 </td>
-                <td><span class="pair-code">${esc(box.code)}</span></td>
+                <td>${box.kind === "gsm" ? `<span class="status-pill">${esc(AT("SIM tracker"))}</span>` : `<span class="pair-code">${esc(box.code)}</span>`}</td>
                 <td class="nowrap waiting-asked"></td>
                 <td><input type="text" class="custom-input input-sm waiting-name" maxlength="60" placeholder="${esc(AT("Made for you if empty"))}" value="${esc(box.known_device_name || "")}"></td>
                 <td><select class="custom-select input-sm waiting-bus">${deviceBusOptions(suggestedBus, box.known_device_id)}</select></td>
@@ -211,7 +361,8 @@ function renderWaitingBoxes() {
                 </td>`;
             body.appendChild(tr);
         }
-        const sub = [box.ip, box.firmware ? AT("firmware {version}", { version: box.firmware }) : "",
+        const sub = [box.kind === "gsm" ? AT("Check the IMEI on the sticker") : "", box.protocol, box.ip,
+            box.firmware ? AT("firmware {version}", { version: box.firmware }) : "",
             box.known_device_name ? AT("joined before as {name}", { name: box.known_device_name }) : ""].filter(Boolean).join(" · ");
         tr.querySelector(".waiting-sub").textContent = sub;
         tr.querySelector(".waiting-asked").textContent = agoText(box.first_seen);
@@ -229,6 +380,7 @@ document.getElementById("device-rows")?.addEventListener("click", (e) => {
     else if (action === "delete") deleteDevice(device);
     else if (action === "map") setDeviceOnMap(device, !device.show_on_map, button);
     else if (action === "view") viewDeviceLive(device);
+    else if (action === "control") openTrackerModal(device);
 });
 
 document.getElementById("waiting-rows")?.addEventListener("click", async (e) => {
@@ -263,6 +415,7 @@ async function refreshDevices(force = false) {
         if (ok) {
             gpsDevices = data.devices || [];
             waitingBoxes = data.waiting || [];
+            unknownTrackers = data.unknown_trackers || [];
             nextFreeBus = data.next_free_bus || null;
             if (data.now) serverOffset = data.now - Date.now() / 1000;
         }
@@ -288,9 +441,17 @@ function resetAddDeviceForm() {
     const fitted = new Set(gpsDevices.map(d => d.bus_id));
     const free = ADMIN_DATA.buses.find(b => !fitted.has(b.bus_id));
     document.getElementById("add-device-name").value = "";
+    document.getElementById("add-device-imei").value = "";
     document.getElementById("add-device-bus").value = free ? free.bus_id : "";
     showFormError("add-device-error", "");
+    showImeiField();
 }
+
+/** The IMEI box is only for SIM trackers. */
+function showImeiField() {
+    document.getElementById("add-device-imei-field").hidden = document.getElementById("add-device-kind").value !== "gsm";
+}
+document.getElementById("add-device-kind").addEventListener("change", showImeiField);
 resetAddDeviceForm();
 
 document.getElementById("form-add-device").addEventListener("submit", async (e) => {
@@ -300,13 +461,21 @@ document.getElementById("form-add-device").addEventListener("submit", async (e) 
         showFormError("add-device-error", AT("Give the device a name."));
         return;
     }
-    const { ok, data } = await api("POST", "/api/admin/devices", { name, bus_id: document.getElementById("add-device-bus").value });
+    const kind = document.getElementById("add-device-kind").value;
+    const imei = document.getElementById("add-device-imei").value.replace(/\s/g, "");
+    if (kind === "gsm" && !/^\d{15}$/.test(imei)) {
+        showFormError("add-device-error", AT("The IMEI is the 15 digits on the tracker's sticker."));
+        return;
+    }
+    const { ok, data } = await api("POST", "/api/admin/devices",
+        { name, kind, imei, bus_id: document.getElementById("add-device-bus").value });
     if (!ok) {
         showFormError("add-device-error", data.message || AT("Could not save the device."));
         return;
     }
     resetAddDeviceForm();
-    showDeviceSettings(data.device, data.settings);
+    if (data.settings) showDeviceSettings(data.device, data.settings);   // ESP32 box: its key, shown once
+    else { toast(data.message); showTrackerSetup(data.device); }       // SIM tracker: the SMS to send it
     refreshDevices(true);
 });
 

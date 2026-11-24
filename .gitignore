@@ -1,6 +1,12 @@
 # --- Secrets and server data: NEVER commit these ---
 .env
 firmware/**/secrets.h
+# compiled copies of secrets.h (VS Code's "Run" button makes these) - they contain the Wi-Fi password
+firmware/**/secrets.*
+!firmware/**/secrets.example.h
+*.exe
+*.gch
+*.pch
 instance/
 *.db
 *.sqlite3

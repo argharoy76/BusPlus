@@ -101,8 +101,19 @@
                     <div class="add-mode" id="add-mode-manual">
                         <form id="form-add-device" class="add-device-form" novalidate>
                             <div class="field">
+                                <label class="field-label" for="add-device-kind">{{ t("Device type") }}</label>
+                                <select id="add-device-kind" class="custom-select">
+                                    <option value="gsm">{{ t("SIM GPS tracker") }}</option>
+                                    <option value="esp32">{{ t("ESP32 + NEO-6M box") }}</option>
+                                </select>
+                            </div>
+                            <div class="field">
                                 <label class="field-label" for="add-device-name">{{ t("Device name") }}</label>
                                 <input type="text" id="add-device-name" class="custom-input" maxlength="60" placeholder="{{ t("e.g. Tracker in Bus #01") }}">
+                            </div>
+                            <div class="field" id="add-device-imei-field">
+                                <label class="field-label" for="add-device-imei">{{ t("IMEI") }}</label>
+                                <input type="text" id="add-device-imei" class="custom-input mono" inputmode="numeric" maxlength="15" placeholder="{{ t("15 digits") }}">
                             </div>
                             <div class="field">
                                 <label class="field-label" for="add-device-bus">{{ t("Fitted to bus") }}</label>
@@ -132,7 +143,7 @@
                                 <table class="admin-table">
                                     <thead>
                                         <tr>
-                                            <th>{{ t("Chip ID") }}</th>
+                                            <th>{{ t("Chip ID / IMEI") }}</th>
                                             <th>{{ t("Pairing code") }}</th>
                                             <th>{{ t("Asked") }}</th>
                                             <th>{{ t("Device name") }}</th>
@@ -141,6 +152,15 @@
                                         </tr>
                                     </thead>
                                     <tbody id="waiting-rows"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div class="auto-block auto-block-column" id="unknown-trackers-block" hidden>
+                            <div class="auto-title">{{ t("Unrecognised tracker data") }}</div>
+                            <div class="table-card table-card-flat">
+                                <table class="admin-table">
+                                    <thead><tr><th>{{ t("Time") }}</th><th>{{ t("From") }}</th><th>{{ t("First bytes") }}</th></tr></thead>
+                                    <tbody id="unknown-tracker-rows"></tbody>
                                 </table>
                             </div>
                         </div>
@@ -504,6 +524,82 @@
         </div>
     </div>
 
+    <!-- ================= SIM tracker: control ================= -->
+    <div id="modal-tracker" class="modal-overlay">
+        <div class="modal-card">
+            <div class="modal-head">
+                <h3 id="tracker-title">{{ t("Control tracker") }}</h3>
+                <button class="modal-close" onclick="closeModal('modal-tracker')">{{ t("Close") }}</button>
+            </div>
+            <div class="tracker-state" id="tracker-state"></div>
+            <div class="control-list">
+                <div class="control-row">
+                    <span class="control-label">{{ t("Position") }}</span>
+                    <button type="button" class="btn btn-secondary btn-sm" data-tracker-action="locate">{{ t("Locate now") }}</button>
+                </div>
+                <div class="control-row">
+                    <label class="control-label" for="tracker-interval">{{ t("Report every") }}</label>
+                    <div class="control-inline">
+                        <input type="number" id="tracker-interval" class="custom-input input-sm" min="{{ tracker.interval_min }}" max="{{ tracker.interval_max }}" value="10">
+                        <span class="muted">{{ t("seconds") }}</span>
+                        <button type="button" class="btn btn-secondary btn-sm" data-tracker-action="interval">{{ t("Set") }}</button>
+                    </div>
+                </div>
+                <div class="control-row">
+                    <span class="control-label">{{ t("Engine") }}</span>
+                    <div class="control-inline">
+                        <button type="button" class="btn btn-secondary btn-sm btn-danger-text" data-tracker-action="cut">{{ t("Cut engine") }}</button>
+                        <button type="button" class="btn btn-secondary btn-sm" data-tracker-action="restore">{{ t("Restore engine") }}</button>
+                    </div>
+                </div>
+                <div class="control-row">
+                    <span class="control-label">{{ t("Tracker") }}</span>
+                    <div class="control-inline">
+                        <button type="button" class="btn btn-secondary btn-sm" data-tracker-action="reboot">{{ t("Reboot") }}</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="tracker-setup-btn">{{ t("Set-up SMS") }}</button>
+                    </div>
+                </div>
+                <div class="control-row">
+                    <label class="control-label" for="tracker-custom">{{ t("Command") }}</label>
+                    <div class="control-inline">
+                        <input type="text" id="tracker-custom" class="custom-input input-sm mono" maxlength="100" placeholder="PARAM#">
+                        <button type="button" class="btn btn-secondary btn-sm" data-tracker-action="custom">{{ t("Send") }}</button>
+                    </div>
+                </div>
+            </div>
+            <div class="tracker-section-title">{{ t("Last reply") }}</div>
+            <pre class="tracker-reply" id="tracker-reply">—</pre>
+            <div class="tracker-section-title">{{ t("Alarms") }}</div>
+            <ul class="alarm-list" id="tracker-alarms"></ul>
+        </div>
+    </div>
+
+    <!-- ================= SIM tracker: SMS set-up ================= -->
+    <div id="modal-tracker-setup" class="modal-overlay">
+        <div class="modal-card">
+            <div class="modal-head">
+                <h3 id="tracker-setup-title">{{ t("Tracker set-up") }}</h3>
+                <button class="modal-close" onclick="closeModal('modal-tracker-setup')">{{ t("Close") }}</button>
+            </div>
+            <p class="tracker-intro">{{ t("Send these SMS from your phone to the number of the SIM card inside the tracker, one at a time. Wait for each reply.") }}</p>
+            <div class="field">
+                <label class="field-label" for="setup-apn">{{ t("Mobile operator") }}</label>
+                <select id="setup-apn" class="custom-select">
+                    <option value="gpinternet">Grameenphone</option>
+                    <option value="internet">Robi / Airtel</option>
+                    <option value="blweb">Banglalink</option>
+                    <option value="">{{ t("Other (type the APN)") }}</option>
+                </select>
+                <input type="text" id="setup-apn-other" class="custom-input mono" maxlength="40" placeholder="APN" hidden style="margin-top:0.5rem;">
+            </div>
+            <ol class="sms-steps" id="setup-steps"></ol>
+            <p class="tracker-note">{{ t("If the tracker doesn't answer, it may use a password (try 123456 or 000000), e.g. APN,123456,gpinternet#. Check the tracker's manual or ask the seller.") }}</p>
+            <div class="modal-actions">
+                <button type="button" class="btn btn-primary" onclick="closeModal('modal-tracker-setup')">{{ t("Done") }}</button>
+            </div>
+        </div>
+    </div>
+
     <!-- ================= Route modal ================= -->
     <div id="modal-route" class="modal-overlay">
         <div class="modal-card wide">
@@ -613,7 +709,7 @@
 
     <div id="admin-toast" role="status" aria-live="polite"></div>
 
-    <script type="application/json" id="admin-data">{{ {"routes": routes, "buses": buses, "destination": final_destination, "rider_types": rider_types, "default_rider_type": default_rider_type, "default_bus_seats": default_bus_seats, "schedules": schedules, "day_names": day_names, "today": today, "devices": devices, "server_now": server_now} | tojson }}</script>
+    <script type="application/json" id="admin-data">{{ {"routes": routes, "buses": buses, "destination": final_destination, "rider_types": rider_types, "default_rider_type": default_rider_type, "default_bus_seats": default_bus_seats, "schedules": schedules, "day_names": day_names, "today": today, "devices": devices, "server_now": server_now, "tracker": tracker} | tojson }}</script>
     <script>window.WORDS = Object.assign(window.WORDS || {}, {{ page_words("backend", "map") | tojson }});</script>
     {# Live map tab: the same smooth live map as the riders' (content/map_settings.py) #}
     <script>window.APP_CONFIG = Object.assign({ universityLocation: {{ map_center | tojson }} }, {{ map_config | tojson }});</script>

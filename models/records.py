@@ -93,6 +93,8 @@ class GpsDeviceRecord(db.Model):
     created_at: Mapped[str] = mapped_column(String(40))
     chip_id: Mapped[str | None] = mapped_column(String(20), nullable=True)    # ESP32 chip ID, when it joined by itself
     show_on_map: Mapped[bool] = mapped_column(Boolean, default=True)          # False: its bus is kept off every map
+    kind: Mapped[str] = mapped_column(String(10), default="esp32")           # "esp32" box or "gsm" SIM tracker
+    imei: Mapped[str | None] = mapped_column(String(20), nullable=True, unique=True)   # SIM trackers: their IMEI
 
 
 # Columns added after the first release. `store.upgrade_tables()` adds them to an older database.
@@ -101,5 +103,7 @@ ADDED_COLUMNS = {
     "gps_devices": {
         "chip_id": "VARCHAR(20)",
         "show_on_map": "BOOLEAN NOT NULL DEFAULT 1",
+        "kind": "VARCHAR(10) NOT NULL DEFAULT 'esp32'",
+        "imei": "VARCHAR(20)",
     },
 }

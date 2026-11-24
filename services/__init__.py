@@ -14,4 +14,8 @@ from services.tracking_service import TrackingService
 tracking = TrackingService()
 devices = DeviceService()
 
-__all__ = ["devices", "tracking"]
+from services.tracker_server import TrackerServer  # noqa: E402  (needs `tracking` and `devices` above)
+
+trackers = TrackerServer()        # the tracker port for SIM-card GPS trackers
+
+__all__ = ["devices", "trackers", "tracking"]

@@ -111,9 +111,10 @@ chmod o+x /opt "$APP_DIR"                         # nginx serves /opt/busplus/st
 nginx -t
 systemctl reload nginx
 
-say "Firewall: only SSH and web traffic"
+say "Firewall: only SSH, web traffic and the GPS tracker port"
 ufw allow OpenSSH >/dev/null
 ufw allow 'Nginx Full' >/dev/null
+ufw allow 5023/tcp >/dev/null                    # SIM GPS trackers (TRACKER_PORT, see TRACKERS.md)
 ufw --force enable >/dev/null
 
 say "Free HTTPS certificate from Let's Encrypt"

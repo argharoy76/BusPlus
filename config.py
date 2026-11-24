@@ -109,6 +109,11 @@ class Config:
     # visitor's real IP and https scheme. Use 0 when nothing is in front.
     TRUSTED_PROXIES = int(os.environ.get("TRUSTED_PROXIES", "1" if IS_PRODUCTION else "0"))
 
+    # The tracker port: SIM-card GPS trackers (GT06 / H02) connect here over mobile data.
+    # 0 = off. Open it in the server's firewall too (deploy/setup_server.sh does).
+    TRACKER_PORT = int(os.environ.get("TRACKER_PORT", "5023"))
+    TRACKER_HOST = os.environ.get("TRACKER_HOST", "0.0.0.0")
+
     # Largest request body accepted (a long route line is the biggest thing we receive).
     MAX_CONTENT_LENGTH = 2 * 1024 * 1024
 
@@ -155,3 +160,4 @@ class TestConfig(Config):
     FORCE_HTTPS = False
     RATELIMIT_ENABLED = False
     SESSION_COOKIE_SECURE = False
+    TRACKER_PORT = 0                 # the tests start their own tracker port when they need one

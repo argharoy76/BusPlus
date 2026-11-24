@@ -2,7 +2,7 @@
 
 BusPlus shows where every Khulna University bus is, live on a map.
 
-- Every bus carries a **GPS box** (ESP32 + NEO-6M). It sends the bus's position every 2 seconds and moves the bus on everyone's map. Nobody on the bus has to do anything. Wiring and firmware: **[firmware/README.md](firmware/README.md)**.
+- Every bus carries a **GPS tracker**: a ready-made **SIM GPS tracker** (GT06 / H02, over mobile data; guide: **[TRACKERS.md](TRACKERS.md)**) or the **ESP32 + NEO-6M box**. It sends the bus's position every 2 seconds and moves the bus on everyone's map. Nobody on the bus has to do anything. Wiring and firmware: **[firmware/README.md](firmware/README.md)**.
 - **Students**, **teachers** and **staff** open the live map. Each group sees only its own buses. They can save their home and get a notice before the bus arrives.
 - The **admin** manages GPS boxes, routes and buses in the backend at `/backend`, including which route each bus drives today. Every route ends at **Hadi Chattar**.
 

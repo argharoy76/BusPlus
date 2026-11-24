@@ -141,6 +141,15 @@ FILES AND THEIR MAIN FUNCTIONS
   firmware/busplus_tracker/   busplus_tracker.ino (ESP32 sketch), secrets.example.h
   tools/simulate_gps_box.py   pretends to be a GPS box (for testing without hardware)
 
+SIM GPS TRACKERS (Little Spark IoT box and similar, GT06 / H02) - full guide: TRACKERS.md
+  The tracker sends over mobile data to port 5023 (TCP, TRACKER_PORT). Add it under GPS devices >
+  Manually (type "SIM GPS tracker" + IMEI) or approve it under Automatically when it connects.
+  Point it at the server with SMS (Control > Set-up SMS shows them). Control: locate now, report
+  interval, reboot, engine cut / restore (type CUT, refused while moving), any text command.
+  Battery, signal, ignition and alarms (SOS / box opened, power cut ...) show in the device list.
+  Code: services/tracker_server.py (port), services/gsm_protocols.py (GT06 / H02),
+        services/device_positions.py (shared with the ESP32 boxes). Test: tools/simulate_gt06_tracker.py
+
 GPS BOXES (ESP32 + NEO-6M, one per bus)
   Backend > GPS devices > Add a device:
     Manually       name + bus. BusPlus makes a secret key and shows it once, with the Server URL
