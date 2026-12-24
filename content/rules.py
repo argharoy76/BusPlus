@@ -20,6 +20,9 @@ GPS_HDOP_TO_METERS = 5.0
 # ---- SIM-card GPS trackers (GT06 / H02, services/tracker_server.py) -------------
 # A tracker connection that sends nothing for this long (seconds) is closed (the tracker reconnects).
 TRACKER_IDLE_TIMEOUT_S = 600
+# While its connection is open, a SIM tracker shows as "Offline" only after this many silent seconds:
+# parked, it sends just a heartbeat every 3 to 5 minutes.
+TRACKER_OFFLINE_SECONDS = 420
 # "Report every N seconds" in the backend accepts this range. 10 s moves the bus smoothly on the maps.
 TRACKER_INTERVAL_MIN_S = 5
 TRACKER_INTERVAL_MAX_S = 3600

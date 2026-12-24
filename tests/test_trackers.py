@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from models.device import GSM, NO_FIX, OFFLINE, GpsDevice
 from services import devices, gsm_protocols, trackers
 from services.gsm_protocols import crc_itu, gt06_decode, gt06_packet, h02_decode
 
@@ -211,3 +212,11 @@ def test_rejected_tracker_is_disconnected_and_unknown_protocols_are_kept(admin, 
     assert wait_for(lambda: trackers.unknown_connections())
     assert admin.get("/api/admin/devices").get_json()["unknown_trackers"][0]["data"].startswith("7e 01")
     other.close()
+
+
+def test_connected_tracker_is_not_offline_between_heartbeats():
+    device = GpsDevice(device_id="GPS-01", name="T", key_hash="x", kind=GSM, connected=True, last_seen_ts=1000.0)
+    assert device.status(1000 + 200) == NO_FIX              # heartbeat every 3 minutes
+    assert device.status(1000 + 500) == OFFLINE
+    device.connected = False                                # hung up: offline after a minute, as before
+    assert device.status(1000 + 70) == OFFLINE

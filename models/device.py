@@ -73,7 +73,9 @@ class GpsDevice:
         now = time.time() if now is None else now
         if not self.last_seen_ts:
             return NEVER
-        if now - self.last_seen_ts > rules.DEVICE_OFFLINE_SECONDS:
+        quiet_ok = (rules.TRACKER_OFFLINE_SECONDS if self.kind == GSM and self.connected
+                    else rules.DEVICE_OFFLINE_SECONDS)
+        if now - self.last_seen_ts > quiet_ok:
             return OFFLINE
         if now - self.last_fix_ts > rules.DEVICE_OFFLINE_SECONDS:
             return NO_FIX
